@@ -9,38 +9,18 @@
 extern "C" {
 #endif
 
-typedef struct os_mutex os_mutex_t;
-os_mutex_t* os_mutex_create(const char* name);
-void os_mutex_lock(os_mutex_t* mutex);
-int os_mutex_trylock(os_mutex_t* mutex);
-void os_mutex_unlock(os_mutex_t* mutex);
-void os_mutex_destroy(os_mutex_t* mutex);
-void os_mutex_unlink(const char* name);
+typedef struct os_port os_port_t;
+os_port_t* os_port_open(const char* path, int is_writer);
 
-typedef struct os_shm os_shm_t;
-os_shm_t* os_shm_create(const char* name, size_t size);
-void* os_shm_get_ptr(os_shm_t* shm);
-void os_shm_detach(os_shm_t* shm);
-void os_shm_unlink(const char* name);
-
-int32_t os_get_pid(void);
-int os_get_executable_path(char* buf, size_t buf_size);
-int32_t os_spawn_process(const char* app_path, const char* args[]);
-int os_is_process_alive(int32_t pid);
+int os_port_read_line(os_port_t* port, char* buf, size_t buf_size);
+int os_port_write_line(os_port_t* port, const char* buf);
+void os_port_close(os_port_t* port);
 
 void os_sleep_ms(uint32_t ms);
 void os_get_time_string(char* buf, size_t buf_size);
+uint64_t os_get_timestamp(void);
 
-int os_cli_has_input(void);
-int os_cli_read_line(char* buf, size_t buf_size);
-
-typedef void* (*os_thread_func_t)(void*);
-typedef struct os_thread os_thread_t;
-os_thread_t* os_thread_create(os_thread_func_t func, void* arg);
-void os_thread_join(os_thread_t* thread);
-void os_thread_destroy(os_thread_t* thread);
-
-FILE* os_fopen_shared(const char* path, const char* mode);
+void os_set_shutdown_handler(void (*callback)(void*), void* user_data);
 
 #ifdef __cplusplus
 }
