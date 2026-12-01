@@ -13,6 +13,8 @@ typedef struct {
 #define HOURLY_BUFFER_SIZE 720
 #define DAILY_BUFFER_SIZE 365
 
+static os_port_t* g_port = NULL;
+
 static measurement_t raw_buffer[RAW_BUFFER_SIZE];
 static int raw_count = 0;
 static int raw_index = 0;
@@ -24,8 +26,6 @@ static int hourly_index = 0;
 static measurement_t daily_buffer[DAILY_BUFFER_SIZE];
 static int daily_count = 0;
 static int daily_index = 0;
-
-static long file_position = 0;
 
 static time_t last_raw_write = 0;
 static time_t last_hourly_write = 0;
@@ -55,17 +55,15 @@ int parse_temperature(const char* line, double* temp) {
 
 static int lines_read = 0;
 
-void read_new_data(const char* filename) {
-    os_port_t* port = os_port_open(filename, 9600, 0);
-    if (!port) return;
+void read_new_data(void) {
+    if (!g_port) return;
     
     char line[256];
-    int current_line = 0;
+    int read_count = 0;
     
-    while (os_port_read_line(port, line, sizeof(line)) > 0) {
-        current_line++;
-        
-        if (current_line <= lines_read) continue;
+    while (read_count < 100) {
+        int n = os_port_read_line(g_port, line, sizeof(line));
+        if (n <= 0) break;
         
         double temp;
         if (parse_temperature(line, &temp) == 0) {
@@ -74,10 +72,10 @@ void read_new_data(const char* filename) {
             m.temperature = temp;
             add_to_buffer(raw_buffer, &raw_count, &raw_index, RAW_BUFFER_SIZE, m);
         }
+        read_count++;
     }
     
-    lines_read = current_line;
-    os_port_close(port);
+    lines_read = read_count;
 }
 
 void write_raw_log() {
@@ -234,6 +232,12 @@ int main(int argc, char* argv[]) {
 
     printf("[MAIN] Starting temperature logger\n");
     printf("[MAIN] Reading from: %s\n", data_file);
+    g_port = os_port_open(data_file, 9600, 0);
+    if (!g_port) {
+        fprintf(stderr, "[MAIN] Error opening port! Is simulator running&\n");
+        return 1;
+    }
+    printf("[MAIN] Port opened successfully\n");
     printf("[MAIN] Press Ctrl+C to stop\n");
 
     time_t now = time(NULL);
@@ -242,7 +246,7 @@ int main(int argc, char* argv[]) {
     last_daily_write = now;
 
     while (g_running) {
-        read_new_data(data_file);
+        read_new_data();
 
         now = time(NULL);
 
@@ -275,6 +279,11 @@ int main(int argc, char* argv[]) {
     write_raw_log();
     write_hourly_log();
     write_daily_log();
+
+    if (g_port) {
+        os_port_close(g_port);
+        g_port = NULL;
+    }
 
     printf("[MAIN] All logs saved\n");
     return 0;

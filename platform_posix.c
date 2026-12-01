@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 
 #include <time.h>
 #include <errno.h>
@@ -67,7 +68,9 @@ os_port_t* os_port_open(const char* path, int baudrate, int is_writer) {
         tty.c_cflag &= ~CSTOPB;
         tty.c_cflag &= ~CSIZE;
         tty.c_cflag |= CS8;
-        tty.c_cflag &= ~CRTSCTS;
+        #ifdef CRTSCTS
+            tty.c_cflag &= ~CRTSCTS;
+        #endif
         tty.c_cflag |= CREAD | CLOCAL;
 
         tty.c_lflag &= ~(ICANON | ECHO | ECHOE | ISIG);
@@ -118,7 +121,6 @@ int os_port_read_line(os_port_t* port, char* buf, size_t buf_size) {
     if (!port || port->fd < 0) return -1;
 
     if (port->is_serial) {
-        // Чтение из COM-порта: побайтово до '\n'
         size_t pos = 0;
         while (pos < buf_size - 1) {
             char c;
@@ -127,10 +129,13 @@ int os_port_read_line(os_port_t* port, char* buf, size_t buf_size) {
                 buf[pos++] = c;
                 if (c == '\n') break;
             } else if (n == 0) {
-                break;  // EOF
+                break;
             } else {
                 if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                    usleep(10000);  // 10 мс
+                    struct timespec ts;
+                    ts.tv_sec = 0;
+                    ts.tv_nsec = 10000000;
+                    nanosleep(&ts, NULL);
                     continue;
                 }
                 break;
@@ -139,7 +144,6 @@ int os_port_read_line(os_port_t* port, char* buf, size_t buf_size) {
         buf[pos] = '\0';
         return (pos > 0) ? (int)pos : -1;
     } else {
-        // Чтение из FIFO/файла через буфер
         size_t pos = 0;
 
         while (pos < buf_size - 1) {
