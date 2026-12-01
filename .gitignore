@@ -1,6 +1,8 @@
-hello
-test_runner
+
 *.o
 *.exe
+*.log
 build/
-lab1_log.txt
+data.txt
+
+

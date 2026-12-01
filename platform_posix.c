@@ -1,119 +1,210 @@
-#include "platform.h"
+
+#include <time.h>
+#include <errno.h>
 #include <stdio.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <sys/mman.h>
+#include <termios.h>
+#include <sys/time.h>
 #include <sys/stat.h>
-#include <fcntl.h>
-#include <semaphore.h>
-#include <time.h>
-#include <sys/wait.h>
-#include <pthread.h>
-#include <sys/select.h>
-#include <sys/time.h> 
-#include <errno.h>
+#include "platform.h"
 
-FILE* os_fopen_shared(const char* path, const char* mode) {
-    return fopen(path, mode);
+struct os_port {
+    int fd;
+    int is_serial;
+    char buffer[4096];
+    int buffer_pos;
+    int buffer_size;
+};
+
+static speed_t get_baudrate(int baud) {
+    switch (baud) {
+        case 9600:   return B9600;
+        case 19200:  return B19200;
+        case 38400:  return B38400;
+        case 57600:  return B57600;
+        case 115200: return B115200;
+        default:     return B9600;
+    }
 }
 
-struct os_mutex { sem_t* sem; };
-os_mutex_t* os_mutex_create(const char* name) {
-    os_mutex_t* m = malloc(sizeof(os_mutex_t));
-    if (!m) return NULL;
-    
-    m->sem = sem_open(name, O_CREAT | O_EXCL | O_RDWR, 0666, 1);
-    
-    if (m->sem == SEM_FAILED) {
-        if (errno == EEXIST) {
-            m->sem = sem_open(name, O_RDWR, 0666);
-            if (m->sem == SEM_FAILED) {
-                free(m);
-                return NULL;
-            }
+os_port_t* os_port_open(const char* path, int baudrate, int is_writer) {
+    os_port_t* p = malloc(sizeof(os_port_t));
+    if (!p) return NULL;
+
+    p->buffer_pos = 0;
+    p->buffer_size = 0;
+
+    if (strncmp(path, "/dev/tty", 8) == 0) {
+        p->is_serial = 1;
+
+        int flags = O_RDWR | O_NOCTTY;
+        if (!is_writer) {
+            flags |= O_NONBLOCK;
+        }
+
+        p->fd = open(path, flags);
+        if (p->fd < 0) {
+            free(p);
+            return NULL;
+        }
+
+        struct termios tty;
+        memset(&tty, 0, sizeof(tty));
+        if (tcgetattr(p->fd, &tty) != 0) {
+            close(p->fd);
+            free(p);
+            return NULL;
+        }
+
+        cfsetispeed(&tty, get_baudrate(baudrate));
+        cfsetospeed(&tty, get_baudrate(baudrate));
+
+        tty.c_cflag &= ~PARENB;
+        tty.c_cflag &= ~CSTOPB;
+        tty.c_cflag &= ~CSIZE;
+        tty.c_cflag |= CS8;
+        tty.c_cflag &= ~CRTSCTS;
+        tty.c_cflag |= CREAD | CLOCAL;
+
+        tty.c_lflag &= ~(ICANON | ECHO | ECHOE | ISIG);
+        tty.c_iflag &= ~(IXON | IXOFF | IXANY);
+        tty.c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL);
+        tty.c_oflag &= ~OPOST;
+
+        tty.c_cc[VMIN] = 0;
+        tty.c_cc[VTIME] = 10;
+
+        if (tcsetattr(p->fd, TCSANOW, &tty) != 0) {
+            close(p->fd);
+            free(p);
+            return NULL;
+        }
+
+    } else {
+        p->is_serial = 0;
+
+        int flags;
+        if (is_writer) {
+            flags = O_WRONLY | O_CREAT | O_APPEND;
         } else {
-            free(m);
+            flags = O_RDONLY | O_NONBLOCK;
+        }
+
+        p->fd = open(path, flags, 0666);
+        if (p->fd < 0) {
+            free(p);
             return NULL;
         }
     }
-    
-    return m;
-}
-void os_mutex_lock(os_mutex_t* m) { sem_wait(m->sem); }
-int os_mutex_trylock(os_mutex_t* m) { return sem_trywait(m->sem) == 0 ? 1 : 0; }
-void os_mutex_unlock(os_mutex_t* m) { sem_post(m->sem); }
-void os_mutex_destroy(os_mutex_t* m) { if(m) { sem_close(m->sem); free(m); } }
-void os_mutex_unlink(const char* name) { sem_unlink(name); }
 
-struct os_shm { int fd; void* ptr; size_t size; };
-os_shm_t* os_shm_create(const char* name, size_t size) {
-    os_shm_t* s = malloc(sizeof(os_shm_t));
-    int created = 0;
-    s->fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0666);
-    if (s->fd == -1) {
-        s->fd = shm_open(name, O_RDWR, 0666);
-        if (s->fd == -1) return (free(s), NULL);
-    } else { created = 1; }
-    if (created) ftruncate(s->fd, size);
-    s->ptr = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, s->fd, 0);
-    if (s->ptr == MAP_FAILED) { close(s->fd); return (free(s), NULL); }
-    s->size = size;
-    return s;
+    return p;
 }
-void* os_shm_get_ptr(os_shm_t* s) { return s ? s->ptr : NULL; }
-void os_shm_detach(os_shm_t* s) {
-    if (s) { if (s->ptr) munmap(s->ptr, s->size); if (s->fd != -1) close(s->fd); free(s); }
-}
-void os_shm_unlink(const char* name) { shm_unlink(name); }
 
-int32_t os_get_pid(void) { return (int32_t)getpid(); }
-int os_get_executable_path(char* buf, size_t buf_size) {
-    ssize_t len = readlink("/proc/self/exe", buf, buf_size - 1);
-    if (len == -1) {
-        return -1;
+int os_port_write_line(os_port_t* port, const char* buf) {
+    if (!port || port->fd < 0) return -1;
+
+    size_t len = strlen(buf);
+    ssize_t written = write(port->fd, buf, len);
+    if (written < 0) return -1;
+
+    return (int)written;
+}
+
+int os_port_read_line(os_port_t* port, char* buf, size_t buf_size) {
+    if (!port || port->fd < 0) return -1;
+
+    if (port->is_serial) {
+        // Чтение из COM-порта: побайтово до '\n'
+        size_t pos = 0;
+        while (pos < buf_size - 1) {
+            char c;
+            ssize_t n = read(port->fd, &c, 1);
+            if (n > 0) {
+                buf[pos++] = c;
+                if (c == '\n') break;
+            } else if (n == 0) {
+                break;  // EOF
+            } else {
+                if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    usleep(10000);  // 10 мс
+                    continue;
+                }
+                break;
+            }
+        }
+        buf[pos] = '\0';
+        return (pos > 0) ? (int)pos : -1;
+    } else {
+        // Чтение из FIFO/файла через буфер
+        size_t pos = 0;
+
+        while (pos < buf_size - 1) {
+            if (port->buffer_pos >= port->buffer_size) {
+                ssize_t n = read(port->fd, port->buffer, sizeof(port->buffer) - 1);
+                if (n <= 0) break;
+                port->buffer_size = (int)n;
+                port->buffer_pos = 0;
+            }
+
+            char c = port->buffer[port->buffer_pos++];
+            buf[pos++] = c;
+
+            if (c == '\n') break;
+        }
+
+        buf[pos] = '\0';
+
+        while (pos > 0 && (buf[pos - 1] == '\n' || buf[pos - 1] == '\r')) {
+            buf[--pos] = '\0';
+        }
+
+        return (pos > 0) ? (int)pos : -1;
     }
-    buf[len] = '\0';
-    return 0;
 }
-int32_t os_spawn_process(const char* app_path, const char* args[]) {
-    pid_t pid = fork();
-    if (pid == 0) { execv(app_path, (char* const*)args); exit(1); }
-    return (int32_t)pid;
-}
-int os_is_process_alive(int32_t pid) {
-    int status; return (waitpid(pid, &status, WNOHANG) == 0) ? 1 : 0;
+
+void os_port_close(os_port_t* port) {
+    if (port) {
+        if (port->fd >= 0) close(port->fd);
+        free(port);
+    }
 }
 
 void os_sleep_ms(uint32_t ms) {
-    struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
+    struct timespec ts;
+    ts.tv_sec = ms / 1000;
+    ts.tv_nsec = (ms % 1000) * 1000000;
     nanosleep(&ts, NULL);
 }
+
 void os_get_time_string(char* buf, size_t buf_size) {
-    struct timeval tv; struct tm tm_info;
-    gettimeofday(&tv, NULL); localtime_r(&tv.tv_sec, &tm_info);
-    strftime(buf, buf_size, "%Y-%m-%d %H:%M:%S", &tm_info);
-    snprintf(buf + strlen(buf), buf_size - strlen(buf), ".%03ld", tv.tv_usec / 1000);
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+
+    struct tm* tm_info = localtime(&tv.tv_sec);
+    strftime(buf, buf_size, "%Y-%m-%d %H:%M:%S", tm_info);
 }
 
-int os_cli_has_input(void) {
-    fd_set fds; struct timeval tv = {0, 0};
-    FD_ZERO(&fds); FD_SET(STDIN_FILENO, &fds);
-    return select(STDIN_FILENO + 1, &fds, NULL, NULL, &tv) > 0 ? 1 : 0;
+uint64_t os_get_timestamp(void) {
+    return (uint64_t)time(NULL);
 }
 
-int os_cli_read_line(char* buf, size_t buf_size) {
-    if (fgets(buf, buf_size, stdin) == NULL) return 0;
-    size_t len = strlen(buf);
-    if (len > 0 && buf[len - 1] == '\n') buf[len - 1] = '\0';
-    return (int)strlen(buf);
+static void (*g_shutdown_cb)(void*) = NULL;
+static void* g_shutdown_arg = NULL;
+
+void posix_signal_handler(int sig) {
+    (void)sig;
+    if (g_shutdown_cb) g_shutdown_cb(g_shutdown_arg);
 }
 
-struct os_thread { pthread_t id; };
-os_thread_t* os_thread_create(os_thread_func_t func, void* arg) {
-    os_thread_t* t = malloc(sizeof(os_thread_t));
-    pthread_create(&t->id, NULL, func, arg);
-    return t;
+void os_set_shutdown_handler(void (*callback)(void*), void* user_data) {
+    g_shutdown_cb = callback;
+    g_shutdown_arg = user_data;
+
+    signal(SIGINT, posix_signal_handler);
+    signal(SIGTERM, posix_signal_handler);
+    signal(SIGPIPE, SIG_IGN);
 }
-void os_thread_join(os_thread_t* t) { pthread_join(t->id, NULL); }
-void os_thread_destroy(os_thread_t* t) { free(t); }
