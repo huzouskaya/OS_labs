@@ -1,199 +1,116 @@
-#define _POSIX_C_SOURCE 200809L
-
-#include <time.h>
-#include <errno.h>
-#include <stdio.h>
-#include <fcntl.h>
+#include "platform.h"
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+#include <pthread.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <termios.h>
-#include <sys/time.h>
-#include <sys/stat.h>
-#include "platform.h"
+#include <time.h>
 
-struct os_port {
+struct os_socket {
     int fd;
-    int is_serial;
-    char buffer[4096];
-    int buffer_pos;
-    int buffer_size;
 };
 
-static speed_t get_baudrate(int baud) {
-    switch (baud) {
-        case 9600:   return B9600;
-        case 19200:  return B19200;
-        case 38400:  return B38400;
-        case 57600:  return B57600;
-        case 115200: return B115200;
-        default:     return B9600;
+struct os_thread {
+    pthread_t thread;
+};
+
+os_socket_t* os_socket_create(void) {
+    os_socket_t* s = malloc(sizeof(os_socket_t));
+    if (!s) return NULL;
+    s->fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (s->fd < 0) {
+        free(s);
+        return NULL;
+    }
+    return s;
+}
+
+int os_socket_bind(os_socket_t* sock, const char* host, int port) {
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    inet_pton(AF_INET, host, &addr.sin_addr);
+    return bind(sock->fd, (struct sockaddr*)&addr, sizeof(addr)) == 0 ? 0 : -1;
+}
+
+int os_socket_listen(os_socket_t* sock, int backlog) {
+    return listen(sock->fd, backlog) == 0 ? 0 : -1;
+}
+
+os_socket_t* os_socket_accept(os_socket_t* sock) {
+    struct sockaddr_in client_addr;
+    socklen_t addr_len = sizeof(client_addr);
+    int client = accept(sock->fd, (struct sockaddr*)&client_addr, &addr_len);
+    if (client < 0) return NULL;
+    os_socket_t* s = malloc(sizeof(os_socket_t));
+    if (!s) {
+        close(client);
+        return NULL;
+    }
+    s->fd = client;
+    return s;
+}
+
+int os_socket_connect(os_socket_t* sock, const char* host, int port) {
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    inet_pton(AF_INET, host, &addr.sin_addr);
+    return connect(sock->fd, (struct sockaddr*)&addr, sizeof(addr)) == 0 ? 0 : -1;
+}
+
+int os_socket_send(os_socket_t* sock, const void* buf, size_t len) {
+    return (int)send(sock->fd, buf, len, 0);
+}
+
+int os_socket_recv(os_socket_t* sock, void* buf, size_t len) {
+    return (int)recv(sock->fd, buf, len, 0);
+}
+
+void os_socket_close(os_socket_t* sock) {
+    if (sock) {
+        if (sock->fd >= 0) close(sock->fd);
+        free(sock);
     }
 }
 
-os_port_t* os_port_open(const char* path, int baudrate, int is_writer) {
-    os_port_t* p = malloc(sizeof(os_port_t));
-    if (!p) return NULL;
-
-    p->buffer_pos = 0;
-    p->buffer_size = 0;
-
-    if (strncmp(path, "/dev/tty", 8) == 0) {
-        p->is_serial = 1;
-
-        int flags = O_RDWR | O_NOCTTY;
-        if (!is_writer) {
-            flags |= O_NONBLOCK;
-        }
-
-        p->fd = open(path, flags);
-        if (p->fd < 0) {
-            free(p);
-            return NULL;
-        }
-
-        struct termios tty;
-        memset(&tty, 0, sizeof(tty));
-        if (tcgetattr(p->fd, &tty) != 0) {
-            close(p->fd);
-            free(p);
-            return NULL;
-        }
-
-        cfsetispeed(&tty, get_baudrate(baudrate));
-        cfsetospeed(&tty, get_baudrate(baudrate));
-
-        tty.c_cflag &= ~PARENB;
-        tty.c_cflag &= ~CSTOPB;
-        tty.c_cflag &= ~CSIZE;
-        tty.c_cflag |= CS8;
-        #ifdef CRTSCTS
-            tty.c_cflag &= ~CRTSCTS;
-        #endif
-        tty.c_cflag |= CREAD | CLOCAL;
-
-        tty.c_lflag &= ~(ICANON | ECHO | ECHOE | ISIG);
-        tty.c_iflag &= ~(IXON | IXOFF | IXANY);
-        tty.c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL);
-        tty.c_oflag &= ~OPOST;
-
-        tty.c_cc[VMIN] = 0;
-        tty.c_cc[VTIME] = 10;
-
-        if (tcsetattr(p->fd, TCSANOW, &tty) != 0) {
-            close(p->fd);
-            free(p);
-            return NULL;
-        }
-
-    } else {
-        p->is_serial = 0;
-
-        int flags;
-        if (is_writer) {
-            flags = O_WRONLY | O_CREAT | O_APPEND;
-        } else {
-            flags = O_RDONLY | O_NONBLOCK;
-        }
-
-        p->fd = open(path, flags, 0666);
-        if (p->fd < 0) {
-            free(p);
-            return NULL;
-        }
+os_thread_t* os_thread_create(void (*func)(void*), void* arg) {
+    os_thread_t* t = malloc(sizeof(os_thread_t));
+    if (!t) return NULL;
+    if (pthread_create(&t->thread, NULL, (void*(*)(void*))func, arg) != 0) {
+        free(t);
+        return NULL;
     }
-
-    return p;
+    return t;
 }
 
-int os_port_write_line(os_port_t* port, const char* buf) {
-    if (!port || port->fd < 0) return -1;
-
-    size_t len = strlen(buf);
-    ssize_t written = write(port->fd, buf, len);
-    if (written < 0) return -1;
-
-    return (int)written;
-}
-
-int os_port_read_line(os_port_t* port, char* buf, size_t buf_size) {
-    if (!port || port->fd < 0) return -1;
-
-    if (port->is_serial) {
-        size_t pos = 0;
-        while (pos < buf_size - 1) {
-            char c;
-            ssize_t n = read(port->fd, &c, 1);
-            if (n > 0) {
-                buf[pos++] = c;
-                if (c == '\n') break;
-            } else if (n == 0) {
-                break;
-            } else {
-                if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                    struct timespec ts;
-                    ts.tv_sec = 0;
-                    ts.tv_nsec = 10000000;
-                    nanosleep(&ts, NULL);
-                    continue;
-                }
-                break;
-            }
-        }
-        buf[pos] = '\0';
-        return (pos > 0) ? (int)pos : -1;
-    } else {
-        size_t pos = 0;
-
-        while (pos < buf_size - 1) {
-            if (port->buffer_pos >= port->buffer_size) {
-                ssize_t n = read(port->fd, port->buffer, sizeof(port->buffer) - 1);
-                if (n <= 0) break;
-                port->buffer_size = (int)n;
-                port->buffer_pos = 0;
-            }
-
-            char c = port->buffer[port->buffer_pos++];
-            buf[pos++] = c;
-
-            if (c == '\n') break;
-        }
-
-        buf[pos] = '\0';
-
-        while (pos > 0 && (buf[pos - 1] == '\n' || buf[pos - 1] == '\r')) {
-            buf[--pos] = '\0';
-        }
-
-        return (pos > 0) ? (int)pos : -1;
+void os_thread_join(os_thread_t* thread) {
+    if (thread) {
+        pthread_join(thread->thread, NULL);
     }
 }
 
-void os_port_close(os_port_t* port) {
-    if (port) {
-        if (port->fd >= 0) close(port->fd);
-        free(port);
+void os_thread_destroy(os_thread_t* thread) {
+    free(thread);
+}
+
+void os_thread_detach(os_thread_t* thread) {
+    if (thread) {
+        pthread_detach(thread->thread);
     }
 }
 
 void os_sleep_ms(uint32_t ms) {
     struct timespec ts;
     ts.tv_sec = ms / 1000;
-    ts.tv_nsec = (ms % 1000) * 1000000;
+    ts.tv_nsec = (ms % 1000) * 1000000L;
     nanosleep(&ts, NULL);
-}
-
-void os_get_time_string(char* buf, size_t buf_size) {
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-
-    struct tm* tm_info = localtime(&tv.tv_sec);
-    strftime(buf, buf_size, "%Y-%m-%d %H:%M:%S", tm_info);
-}
-
-uint64_t os_get_timestamp(void) {
-    return (uint64_t)time(NULL);
 }
 
 static void (*g_shutdown_cb)(void*) = NULL;
@@ -207,8 +124,6 @@ void posix_signal_handler(int sig) {
 void os_set_shutdown_handler(void (*callback)(void*), void* user_data) {
     g_shutdown_cb = callback;
     g_shutdown_arg = user_data;
-
     signal(SIGINT, posix_signal_handler);
     signal(SIGTERM, posix_signal_handler);
-    signal(SIGPIPE, SIG_IGN);
 }

@@ -3,22 +3,28 @@
 
 #include <stdint.h>
 #include <stddef.h>
-#include <stdio.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-typedef struct os_port os_port_t;
-os_port_t* os_port_open(const char* path, int baudrate, int is_writer);
+typedef struct os_socket os_socket_t;
+os_socket_t* os_socket_create(void);
+int os_socket_bind(os_socket_t* sock, const char* host, int port);
+int os_socket_listen(os_socket_t* sock, int backlog);
+os_socket_t* os_socket_accept(os_socket_t* sock);
+int os_socket_connect(os_socket_t* sock, const char* host, int port);
+int os_socket_send(os_socket_t* sock, const void* buf, size_t len);
+int os_socket_recv(os_socket_t* sock, void* buf, size_t len);
+void os_socket_close(os_socket_t* sock);
 
-int os_port_read_line(os_port_t* port, char* buf, size_t buf_size);
-int os_port_write_line(os_port_t* port, const char* buf);
-void os_port_close(os_port_t* port);
+typedef struct os_thread os_thread_t;
+os_thread_t* os_thread_create(void (*func)(void*), void* arg);
+void os_thread_join(os_thread_t* thread);
+void os_thread_destroy(os_thread_t* thread);
+void os_thread_detach(os_thread_t* thread);
 
 void os_sleep_ms(uint32_t ms);
-void os_get_time_string(char* buf, size_t buf_size);
-uint64_t os_get_timestamp(void);
 
 void os_set_shutdown_handler(void (*callback)(void*), void* user_data);
 

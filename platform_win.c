@@ -1,202 +1,126 @@
-#include "platform.h"
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#include <stdint.h>
+#include <windows.h>
+#include "platform.h"
+#include <winsock2.h>
+#include <ws2tcpip.h>
 
-struct os_port {
-    HANDLE handle;
-    int is_serial;
-
-    char file_buffer[4096];
-    DWORD file_buffer_pos;
-    DWORD file_buffer_size;
-    int file_eof;
+struct os_socket {
+    SOCKET sock;
 };
 
-os_port_t* os_port_open(const char* path, int baudrate, int is_writer) {
-    os_port_t* p = malloc(sizeof(os_port_t));
-    if (!p) return NULL;
-    
-    p->is_serial = 0;
-    
-    if (strstr(path, "COM") != NULL || strstr(path, "\\\\.\\") != NULL) {
-        if (strstr(path, "pipe") != NULL) {
-            // Named Pipe
-            p->is_serial = 1;
-            
-            if (is_writer) {
-                p->handle = CreateNamedPipeA(
-                    path,
-                    PIPE_ACCESS_OUTBOUND,
-                    PIPE_TYPE_BYTE | PIPE_WAIT,
-                    1,  // max instances
-                    4096,  // output buffer
-                    0,  // input buffer
-                    0,  // timeout
-                    NULL
-                );
-                
-                if (p->handle == INVALID_HANDLE_VALUE) {
-                    free(p);
-                    return NULL;
-                }
-                
-                printf("[SIM] Waiting for client connection...\n");
-                ConnectNamedPipe(p->handle, NULL);
-                
-            } else {
-                p->handle = CreateFileA(
-                    path,
-                    GENERIC_READ,
-                    0,
-                    NULL,
-                    OPEN_EXISTING,
-                    0,
-                    NULL
-                );
-                
-                if (p->handle == INVALID_HANDLE_VALUE) {
-                    free(p);
-                    return NULL;
-                }
-            }
-            
-        } else {
-            p->is_serial = 1;
-            
-            char full_path[64];
-            if (strstr(path, "\\\\.\\") == NULL) {
-                snprintf(full_path, sizeof(full_path), "\\\\.\\%s", path);
-            } else {
-                strncpy(full_path, path, sizeof(full_path));
-            }
-            
-            p->handle = CreateFileA(full_path,
-                GENERIC_READ | GENERIC_WRITE,
-                0,
-                NULL,
-                OPEN_EXISTING,
-                0,
-                NULL);
-            
-            if (p->handle == INVALID_HANDLE_VALUE) {
-                free(p);
-                return NULL;
-            }
-            
-            DCB dcb = {0};
-            dcb.DCBlength = sizeof(dcb);
-            GetCommState(p->handle, &dcb);
-            dcb.BaudRate = baudrate;
-            dcb.ByteSize = 8;
-            dcb.StopBits = ONESTOPBIT;
-            dcb.Parity = NOPARITY;
-            SetCommState(p->handle, &dcb);
-            
-            COMMTIMEOUTS timeouts = {0};
-            timeouts.ReadIntervalTimeout = MAXDWORD;
-            timeouts.ReadTotalTimeoutConstant = 100;
-            SetCommTimeouts(p->handle, &timeouts);
-        }
-        
-    } else {
-        p->handle = CreateFileA(path,
-            is_writer ? GENERIC_WRITE : GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            NULL,
-            OPEN_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL,
-            NULL);
-        
-        if (p->handle == INVALID_HANDLE_VALUE) {
-            free(p);
-            return NULL;
-        }
-    }
-    
-    return p;
-}
+struct os_thread {
+    HANDLE handle;
+};
 
-int os_port_write_line(os_port_t* port, const char* buf) {
-    if (!port || !port->handle) return -1;
-    
-    DWORD written;
-    if (WriteFile(port->handle, buf, (DWORD)strlen(buf), &written, NULL)) {
-        return (int)written;
-    }
-    return -1;
-}
+static int g_winsock_initialized = 0;
 
-int os_port_read_line(os_port_t* port, char* buf, size_t buf_size) {
-    if (!port || !port->handle) return -1;
-    
-    if (port->is_serial) {
-        size_t pos = 0;
-        while (pos < buf_size - 1) {
-            char c;
-            DWORD read;
-            if (ReadFile(port->handle, &c, 1, &read, NULL) && read > 0) {
-                buf[pos++] = c;
-                if (c == '\n') break;
-            } else {
-                break;
-            }
-        }
-        buf[pos] = '\0';
-        return (pos > 0) ? (int)pos : -1;
-    } else {
-        size_t pos = 0;
-        
-        while (pos < buf_size - 1) {
-            if (port->file_buffer_pos >= port->file_buffer_size) {
-                if (port->file_eof) break;
-                
-                if (!ReadFile(port->handle, port->file_buffer, 
-                                sizeof(port->file_buffer) - 1, 
-                                &port->file_buffer_size, NULL) || 
-                    port->file_buffer_size == 0) {
-                    port->file_eof = 1;
-                    break;
-                }
-                port->file_buffer_pos = 0;
-            }
-            
-            char c = port->file_buffer[port->file_buffer_pos++];
-            buf[pos++] = c;
-            
-            if (c == '\n') break;
-        }
-        
-        buf[pos] = '\0';
-        
-        while (pos > 0 && (buf[pos - 1] == '\n' || buf[pos - 1] == '\r')) {
-            buf[--pos] = '\0';
-        }
-        
-        return (pos > 0) ? (int)pos : -1;
+static void ensure_winsock(void) {
+    if (!g_winsock_initialized) {
+        WSADATA wsa;
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+        g_winsock_initialized = 1;
     }
 }
 
-void os_port_close(os_port_t* port) {
-    if (port) {
-        if (port->handle) CloseHandle(port->handle);
-        free(port);
+os_socket_t* os_socket_create(void) {
+    ensure_winsock();
+    os_socket_t* s = malloc(sizeof(os_socket_t));
+    if (!s) return NULL;
+    s->sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s->sock == INVALID_SOCKET) {
+        free(s);
+        return NULL;
+    }
+    return s;
+}
+
+int os_socket_bind(os_socket_t* sock, const char* host, int port) {
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    inet_pton(AF_INET, host, &addr.sin_addr);
+    return bind(sock->sock, (struct sockaddr*)&addr, sizeof(addr)) == 0 ? 0 : -1;
+}
+
+int os_socket_listen(os_socket_t* sock, int backlog) {
+    return listen(sock->sock, backlog) == 0 ? 0 : -1;
+}
+
+os_socket_t* os_socket_accept(os_socket_t* sock) {
+    struct sockaddr_in client_addr;
+    int addr_len = sizeof(client_addr);
+    SOCKET client = accept(sock->sock, (struct sockaddr*)&client_addr, &addr_len);
+    if (client == INVALID_SOCKET) return NULL;
+    os_socket_t* s = malloc(sizeof(os_socket_t));
+    if (!s) {
+        closesocket(client);
+        return NULL;
+    }
+    s->sock = client;
+    return s;
+}
+
+int os_socket_connect(os_socket_t* sock, const char* host, int port) {
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    inet_pton(AF_INET, host, &addr.sin_addr);
+    return connect(sock->sock, (struct sockaddr*)&addr, sizeof(addr)) == 0 ? 0 : -1;
+}
+
+int os_socket_send(os_socket_t* sock, const void* buf, size_t len) {
+    return (int)send(sock->sock, (const char*)buf, (int)len, 0);
+}
+
+int os_socket_recv(os_socket_t* sock, void* buf, size_t len) {
+    return (int)recv(sock->sock, (char*)buf, (int)len, 0);
+}
+
+void os_socket_close(os_socket_t* sock) {
+    if (sock) {
+        if (sock->sock != INVALID_SOCKET) closesocket(sock->sock);
+        free(sock);
     }
 }
 
-void os_sleep_ms(uint32_t ms) { Sleep(ms); }
-
-void os_get_time_string(char* buf, size_t buf_size) {
-    SYSTEMTIME st;
-    GetLocalTime(&st);
-    snprintf(buf, buf_size, "%04d-%02d-%02d %02d:%02d:%02d",
-                st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+os_thread_t* os_thread_create(void (*func)(void*), void* arg) {
+    os_thread_t* t = malloc(sizeof(os_thread_t));
+    if (!t) return NULL;
+    t->handle = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)(uintptr_t)func, arg, 0, NULL);
+    if (!t->handle) {
+        free(t);
+        return NULL;
+    }
+    return t;
 }
 
-uint64_t os_get_timestamp(void) {
-    return (uint64_t)time(NULL);
+void os_thread_join(os_thread_t* thread) {
+    if (thread && thread->handle) {
+        WaitForSingleObject(thread->handle, INFINITE);
+    }
+}
+
+void os_thread_destroy(os_thread_t* thread) {
+    if (thread) {
+        if (thread->handle) CloseHandle(thread->handle);
+        free(thread);
+    }
+}
+
+void os_thread_detach(os_thread_t* thread) {
+    if (thread && thread->handle) {
+        CloseHandle(thread->handle);
+        thread->handle = NULL;
+    }
+}
+
+void os_sleep_ms(uint32_t ms) {
+    Sleep(ms);
 }
 
 static void (*g_shutdown_cb)(void*) = NULL;

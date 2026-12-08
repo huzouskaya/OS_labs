@@ -1,22 +1,22 @@
-project('lab2', 'c',
+project('lab5', 'c',
   default_options : ['c_std=c11', 'warning_level=2'])
 
 cc = meson.get_compiler('c')
 
 if host_machine.system() == 'windows'
   platform_sources = files('platform_win.c')
-  platform_deps = []
+  platform_deps = [cc.find_library('ws2_32', required : true)]
 else
   platform_sources = files('platform_posix.c')
-  platform_deps = [cc.find_library('m', required : false)]
+  platform_deps = [cc.find_library('pthread', required : true)]
 endif
 
-executable('simulator',
-  files('simulator.c') + platform_sources,
+executable('server',
+  files('server.c') + platform_sources,
   dependencies : platform_deps,
   install : true)
 
-executable('lab2',
-  files('main.c') + platform_sources,
+executable('client',
+  files('client.c') + platform_sources,
   dependencies : platform_deps,
   install : true)
