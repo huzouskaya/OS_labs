@@ -6,6 +6,8 @@
 build/
 data/
 data.txt
+register.reg
+client_launch.log
 
 
 
