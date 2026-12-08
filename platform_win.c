@@ -2,10 +2,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
-#include <windows.h>
 #include "platform.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windows.h>
 
 struct os_socket {
     SOCKET sock;
