@@ -250,7 +250,7 @@ int main(int argc, char* argv[]) {
 
         now = time(NULL);
 
-        int raw_interval = 1;
+        int raw_interval = 30;
         int hourly_interval = fast_mode ? 60 : 3600;
         int daily_interval = fast_mode ? 360 : 86400;
 
