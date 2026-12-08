@@ -2,8 +2,10 @@
 *.o
 *.exe
 *.log
+*.wav
 build/
 data/
 data.txt
+
 
 
