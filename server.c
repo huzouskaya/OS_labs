@@ -227,6 +227,9 @@ int main(int argc, char* argv[]) {
     }
 
     printf("\n[SERVER] Shutting down\n");
-    os_socket_close(server);
+    if (g_server_sock) {
+        os_socket_close(g_server_sock);
+        g_server_sock = NULL;
+    }
     return 0;
 }

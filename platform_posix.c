@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 199309L
 #include "platform.h"
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -8,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 #include <time.h>
 
 struct os_socket {
@@ -83,7 +85,7 @@ void os_socket_close(os_socket_t* sock) {
 os_thread_t* os_thread_create(void (*func)(void*), void* arg) {
     os_thread_t* t = malloc(sizeof(os_thread_t));
     if (!t) return NULL;
-    if (pthread_create(&t->thread, NULL, (void*(*)(void*))func, arg) != 0) {
+    if (pthread_create(&t->thread, NULL, (void*(*)(void*))(uintptr_t)func, arg) != 0) {
         free(t);
         return NULL;
     }
