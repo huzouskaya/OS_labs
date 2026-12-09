@@ -5,10 +5,6 @@
 #include <errno.h>
 #include "platform.h"
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
-
 #define BUFFER_SIZE 65536
 #define DEFAULT_PORT 8080
 #define LOG_PATH "C:\\Users\\AliceWolf13\\OS_labs\\client_launch.log"
@@ -55,7 +51,6 @@ void get_filename(const char* path, char* filename, size_t size) {
     filename[size - 1] = '\0';
 }
 
-// Вспомогательная функция для логирования
 void write_log(const char* msg) {
     FILE* log = fopen(LOG_PATH, "a");
     if (log) {
@@ -71,7 +66,6 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // Лог запуска
     char logbuf[1024];
     snprintf(logbuf, sizeof(logbuf), "=== Client launched ===");
     write_log(logbuf);
@@ -97,23 +91,17 @@ int main(int argc, char* argv[]) {
     printf("[CLIENT] Requesting: %s\n", path);
     printf("[CLIENT] Saving as: %s\n", filename);
 
-    // Определяем путь сохранения: рядом с client.exe
-    char save_path[768] = {0};
-#ifdef _WIN32
     char exe_dir[512] = {0};
-    GetModuleFileNameA(NULL, exe_dir, sizeof(exe_dir));
-    char* ls = strrchr(exe_dir, '\\');
-    if (ls) *(ls + 1) = '\0';
-    else strcpy(exe_dir, ".\\");
+    if (os_get_exe_dir(exe_dir, sizeof(exe_dir)) != 0) {
+        strcpy(exe_dir, "./"); 
+    }
+
+    char save_path[768] = {0};
     snprintf(save_path, sizeof(save_path), "%s%s", exe_dir, filename);
-#else
-    snprintf(save_path, sizeof(save_path), "./%s", filename);
-#endif
 
     snprintf(logbuf, sizeof(logbuf), "Save path: %s", save_path);
     write_log(logbuf);
 
-    // Создаём сокет
     os_socket_t* sock = os_socket_create();
     if (!sock) {
         fprintf(stderr, "[CLIENT] Error creating socket\n");
@@ -121,7 +109,6 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // Подключаемся
     if (os_socket_connect(sock, host, port) != 0) {
         fprintf(stderr, "[CLIENT] Connection failed\n");
         write_log("ERROR: Connection failed");
@@ -131,12 +118,10 @@ int main(int argc, char* argv[]) {
     snprintf(logbuf, sizeof(logbuf), "Connected to %s:%d", host, port);
     write_log(logbuf);
 
-    // Отправляем запрос
     os_socket_send(sock, argv[1], strlen(argv[1]));
     snprintf(logbuf, sizeof(logbuf), "Request sent: %s", argv[1]);
     write_log(logbuf);
 
-    // Читаем заголовок (8 байт - размер файла)
     uint64_t file_size = 0;
     int received = 0;
     while (received < 8) {
@@ -161,7 +146,6 @@ int main(int argc, char* argv[]) {
     snprintf(logbuf, sizeof(logbuf), "File size received: %lld bytes", (long long)file_size);
     write_log(logbuf);
 
-    // Открываем файл для записи
     FILE* f = fopen(save_path, "wb");
     if (!f) {
         fprintf(stderr, "[CLIENT] Error creating file: %s (errno=%d)\n", save_path, errno);
@@ -173,7 +157,6 @@ int main(int argc, char* argv[]) {
     snprintf(logbuf, sizeof(logbuf), "File opened OK: %s", save_path);
     write_log(logbuf);
 
-    // Читаем и пишем файл кусками
     char buffer[BUFFER_SIZE];
     uint64_t total_received = 0;
 
@@ -204,7 +187,6 @@ int main(int argc, char* argv[]) {
     write_log(logbuf);
     write_log("");
 
-    // Пауза, чтобы окно не закрывалось мгновенно
     printf("[CLIENT] Press Enter to exit...\n");
     getchar();
 

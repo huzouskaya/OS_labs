@@ -139,3 +139,34 @@ void os_set_shutdown_handler(void (*callback)(void*), void* user_data) {
     g_shutdown_arg = user_data;
     SetConsoleCtrlHandler(win_ctrl_handler, TRUE);
 }
+
+int os_get_exe_dir(char* buf, size_t buf_size) {
+    char exe_path[512];
+    DWORD len = GetModuleFileNameA(NULL, exe_path, sizeof(exe_path));
+    if (len == 0 || len >= sizeof(exe_path)) return -1;
+    
+    char* last_slash = strrchr(exe_path, '\\');
+    if (last_slash) {
+        *(last_slash + 1) = '\0';
+    } else {
+        strcpy(exe_path, ".\\");
+    }
+    
+    if (strlen(exe_path) >= buf_size) return -1;
+    strcpy(buf, exe_path);
+    return 0;
+}
+
+int64_t os_file_size(const char* filepath) {
+    FILE* f = fopen(filepath, "rb");
+    if (!f) return -1;
+    
+    if (_fseeki64(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return -1;
+    }
+    
+    int64_t size = _ftelli64(f);
+    fclose(f);
+    return size;
+}

@@ -31,15 +31,6 @@ OS_labs/
 
 ## Сборка
 
-### Windows (MinGW / MSYS2)
-
-```powershell
-meson setup build --wipe
-meson compile -C build
-```
-
-### Linux (gcc/clang)
-
 ```bash
 meson setup build --wipe
 meson compile -C build

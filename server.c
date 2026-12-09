@@ -22,22 +22,21 @@ void on_shutdown(void* arg) {
 }
 
 int send_file(os_socket_t* client, const char* filepath) {
+    int64_t file_size = os_file_size(filepath);
+    if (file_size < 0) return -1;
+
     FILE* f = fopen(filepath, "rb");
     if (!f) return -1;
-
-    fseek(f, 0, SEEK_END);
-    long file_size = ftell(f);
-    fseek(f, 0, SEEK_SET);
 
     uint64_t size = (uint64_t)file_size;
     os_socket_send(client, &size, sizeof(size));
 
     char buffer[BUFFER_SIZE];
-    long sent = 0;
-    while (sent < file_size) {
+    uint64_t sent = 0;
+    while (sent < (uint64_t)file_size) {
         size_t to_read = BUFFER_SIZE;
-        if (file_size - sent < (long)to_read) {
-            to_read = (size_t)(file_size - sent);
+        if ((uint64_t)file_size - sent < BUFFER_SIZE) {
+            to_read = (size_t)((uint64_t)file_size - sent);
         }
         size_t read = fread(buffer, 1, to_read, f);
         if (read == 0) break;
@@ -48,7 +47,7 @@ int send_file(os_socket_t* client, const char* filepath) {
     }
 
     fclose(f);
-    return (sent == file_size) ? 0 : -1;
+    return (sent == (uint64_t)file_size) ? 0 : -1;
 }
 
 void handle_http_request(os_socket_t* client, const char* request) {

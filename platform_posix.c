@@ -129,3 +129,37 @@ void os_set_shutdown_handler(void (*callback)(void*), void* user_data) {
     signal(SIGINT, posix_signal_handler);
     signal(SIGTERM, posix_signal_handler);
 }
+
+int os_get_exe_dir(char* buf, size_t buf_size) {
+    char exe_path[512];
+    ssize_t len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
+    if (len < 0) {
+        strcpy(exe_path, "./");
+    } else {
+        exe_path[len] = '\0';
+        char* last_slash = strrchr(exe_path, '/');
+        if (last_slash) {
+            *(last_slash + 1) = '\0';
+        } else {
+            strcpy(exe_path, "./");
+        }
+    }
+    
+    if (strlen(exe_path) >= buf_size) return -1;
+    strcpy(buf, exe_path);
+    return 0;
+}
+
+int64_t os_file_size(const char* filepath) {
+    FILE* f = fopen(filepath, "rb");
+    if (!f) return -1;
+    
+    if (fseeko(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return -1;
+    }
+    
+    int64_t size = ftello(f);
+    fclose(f);
+    return size;
+}

@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -76,24 +77,30 @@ int main() {
     FILE* f = fopen(out, "wb");
     if (!f) { perror("fopen"); return 1; }
 
-    double total_seconds = 6666.6;
-    long totalFrames = (long)(total_seconds * SAMPLE_RATE);
-    long dataSize = totalFrames * CHANNELS * (BITS / 8);
+    double total_seconds = 25000.0;
+    int64_t totalFrames = (int64_t)(total_seconds * SAMPLE_RATE);
+    int64_t dataSize = totalFrames * CHANNELS * (BITS / 8);
 
     unsigned char hdr[44] = {0};
     memcpy(hdr, "RIFF", 4);
-    unsigned int riffSize = 36 + (unsigned int)dataSize; memcpy(hdr + 4, &riffSize, 4);
+    
+    uint32_t riffSize = 36 + (uint32_t)(dataSize & 0xFFFFFFFF);
+    memcpy(hdr + 4, &riffSize, 4);
+    
     memcpy(hdr + 8, "WAVE", 4);
     memcpy(hdr + 12, "fmt ", 4);
-    unsigned int fmtSize = 16; memcpy(hdr + 16, &fmtSize, 4);
-    unsigned short fmt = 1; memcpy(hdr + 20, &fmt, 2);
-    unsigned short nch = CHANNELS; memcpy(hdr + 22, &nch, 2);
-    unsigned int rate = SAMPLE_RATE; memcpy(hdr + 24, &rate, 4);
-    unsigned int br = SAMPLE_RATE * CHANNELS * BITS / 8; memcpy(hdr + 28, &br, 4);
-    unsigned short ba = CHANNELS * BITS / 8; memcpy(hdr + 32, &ba, 2);
-    unsigned short bps = BITS; memcpy(hdr + 34, &bps, 2);
+    uint32_t fmtSize = 16; memcpy(hdr + 16, &fmtSize, 4);
+    uint16_t fmt = 1; memcpy(hdr + 20, &fmt, 2);
+    uint16_t nch = CHANNELS; memcpy(hdr + 22, &nch, 2);
+    uint32_t rate = SAMPLE_RATE; memcpy(hdr + 24, &rate, 4);
+    uint32_t br = SAMPLE_RATE * CHANNELS * BITS / 8; memcpy(hdr + 28, &br, 4);
+    uint16_t ba = CHANNELS * BITS / 8; memcpy(hdr + 32, &ba, 2);
+    uint16_t bps = BITS; memcpy(hdr + 34, &bps, 2);
     memcpy(hdr + 36, "data", 4);
-    memcpy(hdr + 40, &dataSize, 4);
+    
+    uint32_t dataSize32 = (uint32_t)(dataSize & 0xFFFFFFFF);
+    memcpy(hdr + 40, &dataSize32, 4);
+    
     fwrite(hdr, 1, 44, f);
 
     double beat_dur = 60.0 / BPM;
@@ -110,14 +117,16 @@ int main() {
         double t_measure = 0.0;
         double dur = m->is_long ? measure_dur * 2 : measure_dur;
 
-        for (int beat = 0; beat < 3; beat++) {
-            Note* n = &m->notes[beat];
-            double beat_start = current_time + t_measure;
-            double note_dur = beat_dur * (m->is_long ? 2 : 1);
+        int beats_to_play = (m->notes[1].freq1 == 0 && m->notes[2].freq1 == 0) ? 1 : 3;
+        double per_beat = dur / beats_to_play;
 
+        for (int beat = 0; beat < beats_to_play; beat++) {
+            Note* n = &m->notes[beat];
+            double note_dur = per_beat;
             double amp = (beat == 0) ? 0.8 : 0.5;
 
-            for (long i = 0; i < (long)(note_dur * SAMPLE_RATE); i++) {
+            int64_t note_samples = (int64_t)(note_dur * SAMPLE_RATE);
+            for (int64_t i = 0; i < note_samples; i++) {
                 double t = i / (double)SAMPLE_RATE;
                 double sample = 0.0;
 
@@ -151,6 +160,6 @@ int main() {
     free(buf);
     fclose(f);
 
-    printf("File is ready: %s (~%.2f MB)\n", out, dataSize / 1048576.0);
+    printf("File is ready: %s (~%.2f MB)\n", out, (double)dataSize / 1048576.0);
     return 0;
 }

@@ -28,6 +28,10 @@ void os_sleep_ms(uint32_t ms);
 
 void os_set_shutdown_handler(void (*callback)(void*), void* user_data);
 
+int os_get_exe_dir(char* buf, size_t buf_size);
+
+int64_t os_file_size(const char* filepath);
+
 #ifdef __cplusplus
 }
 #endif
